@@ -276,7 +276,7 @@ function VimHost(props: { context: Context }) {
     restoreCursor()
   })
 
-  return <cmdline.Overlay />
+  return null
 
   function resetMode() {
     untrack(() => {

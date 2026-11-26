@@ -100,3 +100,10 @@ test("finds cell matches and steps from the newest one", () => {
   expect(stepFromEnd(2, 3, "older")).toBe(0)
   expect(stepFromEnd(0, 3, "newer")).toBe(2)
 })
+
+test("wraps descriptions on words and splits overlong words", async () => {
+  const { wrapWords } = await import("../../src/cmdline/bar")
+  expect(wrapWords("Set a goal for the current session", 12)).toEqual(["Set a goal", "for the", "current", "session"])
+  expect(wrapWords("abcdefghij", 4)).toEqual(["abcd", "efgh", "ij"])
+  expect(wrapWords("", 10)).toEqual([])
+})

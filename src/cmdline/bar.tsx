@@ -1,7 +1,7 @@
 /** @jsxImportSource @opentui/solid */
 import type { Context } from "@opencode/plugin/tui/context"
-import type { KeyEvent } from "@opentui/core"
-import { createMemo, createSignal, For, Show } from "solid-js"
+import type { KeyEvent, OptimizedBuffer, RGBA } from "@opentui/core"
+import { createSignal } from "solid-js"
 import { keyNotation } from "../vim/keys"
 import type { CompletionConfig } from "../vim/config"
 
@@ -191,109 +191,63 @@ export function createCommandLine(context: Context, size: CompletionConfig) {
     update(text().slice(0, cursor()) + single + text().slice(cursor()), cursor() + single.length)
   }
 
-  /** Full-width line over the bottom row of the screen, with a completion menu above it. */
-  function Overlay() {
+  /** Paints the line over the bottom row of the frame, with the completion menu above it. */
+  function draw(buffer: OptimizedBuffer) {
+    const current = options()
+    const notice = message()
+    if (!current && !notice) return
     const theme = context.theme
-    const visible = () => !!options() || !!message()
-    const rows = createMemo(() => {
-      const state = menu()
-      if (!state) return []
-      // Keep the selected candidate inside the visible window.
-      const first = Math.max(0, Math.min(state.index - MENU_ROWS + 1, state.candidates.length - MENU_ROWS))
-      return state.candidates.slice(first, first + MENU_ROWS).map((candidate, offset) => ({
-        ...candidate,
-        active: first + offset === state.index,
-      }))
-    })
-    const nameWidth = () => Math.max(0, ...rows().map((row) => row.name.length))
-    const description = () => {
-      const state = menu()
-      if (!state) return ""
-      return state.candidates[Math.max(0, state.index)]?.description?.trim() ?? ""
+    const width = buffer.width
+    const y = buffer.height - 1
+    if (width < 4 || y < 0) return
+    buffer.fillRect(0, y, width, 1, theme.background.base)
+    if (!current) {
+      const color = notice!.error ? theme.text.feedback.error.base : theme.text.feedback.info.base
+      buffer.drawText(notice!.text.slice(0, width - 2), 1, y, color, theme.background.base)
+      return
     }
-    const more = () => {
-      const state = menu()
-      return state && state.candidates.length > MENU_ROWS ? `${state.candidates.length} matches · Tab to cycle` : ""
+
+    const line = current.prefix + text()
+    const caret = current.prefix.length + cursor()
+    const room = width - 2
+    // Scroll horizontally so the cursor stays visible on long lines.
+    const scroll = Math.max(0, caret - room + 1)
+    buffer.drawText(line.slice(scroll, scroll + room), 1, y, theme.text.base, theme.background.base)
+    buffer.drawText(line[caret] ?? " ", 1 + caret - scroll, y, theme.background.base, theme.text.base)
+
+    const state = menu()
+    if (!size.enabled || !state) return
+    const first = Math.max(0, Math.min(state.index - MENU_ROWS + 1, state.candidates.length - MENU_ROWS))
+    const rows = state.candidates.slice(first, first + MENU_ROWS)
+    const more = state.candidates.length > MENU_ROWS ? `${state.candidates.length} matches · Tab` : ""
+    const description = state.candidates[Math.max(0, state.index)]?.description?.trim() ?? ""
+    const natural = Math.max(...rows.map((row) => row.name.length), more.length, description.length) + 4
+    const boxWidth = Math.min(width, Math.max(Math.min(size.minWidth, size.maxWidth), Math.min(natural, size.maxWidth)))
+    const inner = Math.max(1, boxWidth - 4)
+    const left = Math.max(0, Math.min(width - boxWidth, 1 + current.prefix.length + state.start - scroll - 2))
+
+    let row = y - 1
+    const paint = (value: string, fg: RGBA, bg: RGBA) => {
+      if (row < 0) return
+      buffer.fillRect(left, row, boxWidth, 1, bg)
+      buffer.drawText(value.slice(0, inner), left + 2, row, fg, bg)
+      row--
     }
-    return (
-      <Show when={visible()}>
-        <box position="absolute" left={0} bottom={0} width="100%" zIndex={1000} flexDirection="column">
-          <Show when={size.enabled && options() && rows().length}>
-            <box
-              flexDirection="column"
-              alignSelf="flex-start"
-              alignItems="stretch"
-              minWidth={Math.min(size.minWidth, size.maxWidth)}
-              maxWidth={size.maxWidth}
-              marginLeft={Math.max(0, 1 + (options()?.prefix.length ?? 0) + (menu()?.start ?? 0) - 2)}
-            >
-              <Show when={description()}>
-                <box backgroundColor={theme.background.raised.base} paddingLeft={2} paddingRight={2}>
-                  <text fg={theme.text.muted} wrapMode="word">
-                    {description()}
-                  </text>
-                </box>
-              </Show>
-              <box flexDirection="column" backgroundColor={theme.background.raised.high}>
-                <For each={rows()}>
-                  {(row) => (
-                    <box
-                      flexDirection="row"
-                      paddingLeft={2}
-                      paddingRight={2}
-                      backgroundColor={row.active ? theme.background.raised.max : undefined}
-                    >
-                      <text fg={row.active ? theme.text.feedback.info.base : theme.text.base} wrapMode="none">
-                        {row.name.padEnd(nameWidth())}
-                      </text>
-                    </box>
-                  )}
-                </For>
-                <Show when={more()}>
-                  <box paddingLeft={2} paddingRight={2}>
-                    <text fg={theme.text.faint} wrapMode="none">
-                      {more()}
-                    </text>
-                  </box>
-                </Show>
-              </box>
-            </box>
-          </Show>
-          <box
-            flexDirection="row"
-            width="100%"
-            height={1}
-            paddingLeft={1}
-            paddingRight={1}
-            backgroundColor={theme.background.base}
-          >
-            <Show
-              when={options()}
-              fallback={
-                <text
-                  fg={message()?.error ? theme.text.feedback.error.base : theme.text.feedback.info.base}
-                  wrapMode="none"
-                >
-                  {message()?.text ?? ""}
-                </text>
-              }
-            >
-              <text fg={theme.text.base} wrapMode="none">
-                {(options()?.prefix ?? "") + text().slice(0, cursor())}
-              </text>
-              <text fg={theme.background.base} bg={theme.text.base} wrapMode="none">
-                {text()[cursor()] ?? " "}
-              </text>
-              <text fg={theme.text.base} wrapMode="none">
-                {text().slice(cursor() + 1)}
-              </text>
-            </Show>
-          </box>
-        </box>
-      </Show>
-    )
+    if (more) paint(more, theme.text.faint, theme.background.raised.high)
+    for (let index = rows.length - 1; index >= 0; index--) {
+      const active = first + index === state.index
+      paint(
+        rows[index]!.name,
+        active ? theme.text.feedback.info.base : theme.text.base,
+        active ? theme.background.raised.max : theme.background.raised.high,
+      )
+    }
+    const lines = wrapWords(description, inner)
+    for (let index = lines.length - 1; index >= 0; index--)
+      paint(lines[index]!, theme.text.muted, theme.background.raised.base)
   }
 
+  context.renderer.addPostProcessFn(draw)
   return {
     active: () => !!options(),
     prefix: () => options()?.prefix,
@@ -302,10 +256,31 @@ export function createCommandLine(context: Context, size: CompletionConfig) {
     flash,
     handle,
     insert,
-    Overlay,
     dispose() {
       if (messageTimer) clearTimeout(messageTimer)
+      context.renderer.removePostProcessFn(draw)
       setOptions(undefined)
     },
   }
+}
+
+export function wrapWords(value: string, width: number) {
+  const lines: string[] = []
+  for (const paragraph of value.split("\n")) {
+    let line = ""
+    for (const word of paragraph.split(/\s+/).filter(Boolean)) {
+      for (let chunk = word; chunk; chunk = chunk.slice(width)) {
+        const piece = chunk.slice(0, width)
+        if (!line) line = piece
+        else if (line.length + 1 + piece.length <= width) line += ` ${piece}`
+        else {
+          lines.push(line)
+          line = piece
+        }
+        if (chunk.length <= width) break
+      }
+    }
+    if (line) lines.push(line)
+  }
+  return lines
 }
