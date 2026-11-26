@@ -1,6 +1,6 @@
 /** @jsxImportSource @opentui/solid */
 import type { Context } from "@opencode/plugin/tui/context"
-import { BoxRenderable, type KeyEvent } from "@opentui/core"
+import { BoxRenderable, type KeyEvent, type OptimizedBuffer } from "@opentui/core"
 import { createEffect, createSignal, onCleanup, onMount, untrack } from "solid-js"
 import type { VimConfig } from "../vim/config"
 import { YANK_FLASH_MS } from "../vim/vimee"
@@ -9,14 +9,22 @@ import { createSessionKeymaps, pageCommand, sessionModeKey } from "./session-key
 import { createTranscriptSelection } from "../transcript"
 import type { TranscriptItem } from "../transcript-items"
 import type { VimClipboard } from "../clipboard"
+import type { createCommandLine } from "../cmdline/bar"
+import { findCellMatches, matchingRanges, parseSearch, stepFromEnd, type SearchQuery } from "../cmdline/search"
 
 export const SESSION_MODE = "opencode-vim.session"
 
-export function createSessionMode(context: Context, config: VimConfig, clipboard: VimClipboard) {
+type CommandLine = ReturnType<typeof createCommandLine>
+
+export function createSessionMode(context: Context, config: VimConfig, clipboard: VimClipboard, cmdline: CommandLine) {
   const mappings = createSessionKeymaps(config, false)
   const [active, setActive] = createSignal(false)
   const [reading, setReading] = createSignal<TranscriptItem>()
   const [notice, setNotice] = createSignal("")
+  const [search, setSearch] = createSignal<SearchQuery>()
+  const [searchCount, setSearchCount] = createSignal({ index: 0, total: 0 })
+  let searchFromEnd = 0
+  let searchIDs: string[] = []
   const positions = new Map<string, number>()
   let sessionID = ""
   let selectedID: string | undefined
@@ -51,6 +59,8 @@ export function createSessionMode(context: Context, config: VimConfig, clipboard
   function close(restoreFocus = true) {
     if (!active()) return
     clearYankFlash()
+    clearSearch()
+    if (cmdline.prefix() === "/") cmdline.close()
     if (reading()) context.ui.dialog.clear()
     setActive(false)
     context.renderer.removePostProcessFn(draw)
@@ -105,7 +115,117 @@ export function createSessionMode(context: Context, config: VimConfig, clipboard
   }
 
   const draw: Parameters<Context["renderer"]["addPostProcessFn"]>[0] = (buffer) => {
-    if (active() && !reading() && context.keymap.mode.current() === SESSION_MODE) transcript?.draw(buffer, yankID)
+    if (!active() || reading() || context.keymap.mode.current() !== SESSION_MODE) return
+    transcript?.draw(buffer, yankID)
+    drawSearch(buffer)
+  }
+
+  function clearSearch() {
+    setSearch(undefined)
+    setSearchCount({ index: 0, total: 0 })
+    searchFromEnd = 0
+    searchIDs = []
+  }
+
+  function applySearch(input: string, jump: boolean) {
+    const query = parseSearch(input)
+    setSearch(query)
+    searchFromEnd = 0
+    searchIDs = []
+    if (!query) {
+      setSearchCount({ index: 0, total: 0 })
+      return
+    }
+    if (query.whole) {
+      const ranges = transcript?.view()?.ranges ?? []
+      searchIDs = matchingRanges(ranges, query.pattern).map((range) => range.id)
+      setSearchCount({ index: searchIDs.length, total: searchIDs.length })
+      if (jump && searchIDs.length) transcript?.select(searchIDs.at(-1)!)
+    }
+    context.renderer.requestRender()
+  }
+
+  function stepSearch(direction: "older" | "newer") {
+    const query = search()
+    if (!query) return
+    const total = query.whole ? searchIDs.length : searchCount().total
+    if (!total) {
+      cmdline.flash(`Pattern not found: ${query.term}`, true)
+      return
+    }
+    searchFromEnd = stepFromEnd(searchFromEnd, total, direction)
+    if (query.whole) {
+      transcript?.select(searchIDs[total - 1 - searchFromEnd]!)
+      setSearchCount({ index: total - searchFromEnd, total })
+    }
+    context.renderer.requestRender()
+  }
+
+  function openSearch() {
+    const previous = search()
+    const previousFromEnd = searchFromEnd
+    cmdline.open({
+      prefix: "/",
+      history: "search",
+      onChange: (text) => applySearch(text, true),
+      onSubmit(text) {
+        if (!text) {
+          clearSearch()
+          return
+        }
+        applySearch(text, true)
+        const query = search()
+        if (query?.whole && !searchIDs.length) cmdline.flash(`Pattern not found: ${query.term}`, true)
+      },
+      onCancel() {
+        if (previous) applySearch((previous.whole ? "!" : "") + previous.term, false)
+        else clearSearch()
+        searchFromEnd = previousFromEnd
+        context.renderer.requestRender()
+      },
+    })
+  }
+
+  function drawSearch(buffer: OptimizedBuffer) {
+    const query = search()
+    if (!query) return
+    const view = transcript?.view()
+    if (!view) return
+    const viewport = view.scroll.viewport
+    const left = Math.max(0, viewport.x)
+    const right = Math.min(buffer.width, viewport.x + viewport.width)
+    const top = Math.max(0, viewport.y)
+    const bottom = Math.min(buffer.height, viewport.y + viewport.height)
+    const colors = buffer.buffers
+    const rows = []
+    for (let y = top; y < bottom; y++) {
+      let text = ""
+      for (let x = left; x < right; x++) {
+        const code = colors.char[y * buffer.width + x] ?? 0
+        // Grapheme-pool IDs and wide-character continuations get a placeholder so columns stay aligned.
+        const plain = (code >= 32 && code < 0xd800) || (code >= 0xe000 && code < 0x10000)
+        text += plain ? String.fromCharCode(code) : "\u0000"
+      }
+      rows.push({ y, x: left, text })
+    }
+    const matches = findCellMatches(rows, query.pattern)
+    if (!query.whole) {
+      if (searchFromEnd >= matches.length) searchFromEnd = 0
+      const count = { index: matches.length ? matches.length - searchFromEnd : 0, total: matches.length }
+      const previous = searchCount()
+      if (previous.index !== count.index || previous.total !== count.total) queueMicrotask(() => setSearchCount(count))
+    }
+    const current = query.whole ? -1 : matches.length - 1 - searchFromEnd
+    const foreground = context.theme.background.base.buffer
+    const highlight = context.theme.text.feedback.warning.base.buffer
+    const focus = context.theme.text.feedback.success.base.buffer
+    matches.forEach((match, index) => {
+      for (let x = match.x; x < match.x + match.length; x++) {
+        const offset = (match.y * buffer.width + x) * 4
+        colors.fg.set(foreground, offset)
+        colors.bg.set(index === current ? focus : highlight, offset)
+      }
+    })
   }
 
   async function copy(text: string) {
@@ -142,7 +262,7 @@ export function createSessionMode(context: Context, config: VimConfig, clipboard
   }
 
   const onKey = (event: KeyEvent) => {
-    if (!active() || reading()) return
+    if (!active() || reading() || cmdline.active()) return
     const key = sessionModeKey(context, event, config.sessionKey, SESSION_MODE, mappings.accepts)
     if (!key) return
     if (mappings.resolve(key) === "passthrough") return
@@ -150,8 +270,21 @@ export function createSessionMode(context: Context, config: VimConfig, clipboard
     event.stopPropagation()
     clearYankFlash()
     setNotice("")
+    if ((key === "<Esc>" || key === "<C-[>") && search()) {
+      clearSearch()
+      context.renderer.requestRender()
+      return
+    }
     if (key === config.sessionKey || key === "<Esc>" || key === "<C-[>") {
       close()
+      return
+    }
+    if (!prefix && !count && (key === "/" || event.sequence === "/")) {
+      openSearch()
+      return
+    }
+    if (!prefix && search() && (key === "n" || key === "N")) {
+      stepSearch(key === "n" ? "older" : "newer")
       return
     }
     if (/^[0-9]$/.test(key) && (count || key !== "0")) {
@@ -230,9 +363,19 @@ export function createSessionMode(context: Context, config: VimConfig, clipboard
     enter,
     close,
     Status() {
+      const text = () => {
+        if (notice()) return notice()
+        const query = search()
+        if (query) {
+          const { index, total } = searchCount()
+          const label = `${query.whole ? "/!" : "/"}${query.term}`
+          return total ? `${label} [${index}/${total}] · n older · N newer · Esc clear` : `${label} · no matches`
+        }
+        return `SESSION · / search · Enter open · yy copy · ${config.sessionKey} prompt`
+      }
       return (
         <text fg={context.theme.text.feedback.info.base} flexShrink={0} wrapMode="none">
-          {notice() || `SESSION · Enter open · yy copy · ${config.sessionKey} prompt`}
+          {text()}
         </text>
       )
     },

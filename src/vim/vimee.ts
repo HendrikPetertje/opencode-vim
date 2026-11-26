@@ -89,6 +89,16 @@ export function createVimeeAdapter(state: VimState, config: VimConfig, log: VimL
       vim = { ...vim, register: codec.encode(text) }
     },
     isPending: () => vim.phase !== "idle" || vim.count > 0 || !!keybinds?.isPending(),
+    /** The visual selection as inclusive display offsets in the attached input. */
+    visualSelection() {
+      if (!activeInput || activeInput.isDestroyed || !isVisualMode(vim.mode) || !vim.visualAnchor) return
+      const map = mapForHostText(activeInput.plainText)
+      const range =
+        vim.mode === "visual-line"
+          ? visualLineRange(map, vim.visualAnchor, vim.cursor)
+          : visualCharRange(map, vim.visualAnchor, vim.cursor)
+      return range && { ...range, linewise: vim.mode === "visual-line" }
+    },
     handle(event: KeyEvent, key: string, ctx: EditorContext): boolean | Promise<boolean> {
       const input = ctx.input()
       if (!input) return false

@@ -12,6 +12,7 @@ export type VimConfig = {
   sessionKey: string
   modeIndicator: ModeIndicator
   keymapTimeout: number
+  completion: CompletionConfig
   cursorStyles: Record<VimMode, VimCursorStyle>
   debug: boolean
   debugPath?: string
@@ -24,6 +25,7 @@ export type VimOptions = {
   sessionKey?: string
   modeIndicator?: ModeIndicator
   keymapTimeout?: number
+  completion?: Partial<CompletionConfig>
   cursorStyles?: Partial<Record<VimMode, VimCursorStyle>>
   debug?: boolean
   debugPath?: string
@@ -31,6 +33,7 @@ export type VimOptions = {
 }
 
 export type DiffView = "after" | "before" | "diff"
+export type CompletionConfig = { enabled: boolean; minWidth: number; maxWidth: number }
 export type ModeIndicator = "full" | "none"
 export type SessionAction = "switch-panel" | "passthrough"
 export type VimKeymaps = Partial<Record<VimMode, Record<string, VimMappedAction>>> & {
@@ -54,6 +57,11 @@ export function createVimConfig(options: unknown): VimConfig {
     sessionKey: input.sessionKey ?? "s",
     modeIndicator: input.modeIndicator ?? "full",
     keymapTimeout: Math.max(0, input.keymapTimeout ?? 500),
+    completion: {
+      enabled: input.completion?.enabled ?? true,
+      minWidth: Math.max(0, Math.floor(input.completion?.minWidth ?? 24)),
+      maxWidth: Math.max(1, Math.floor(input.completion?.maxWidth ?? 64)),
+    },
     cursorStyles: {
       insert: { ...DEFAULT_CURSOR_STYLES.insert, ...input.cursorStyles?.insert },
       normal: { ...DEFAULT_CURSOR_STYLES.normal, ...input.cursorStyles?.normal },
@@ -82,10 +90,21 @@ function readOptions(options: unknown): VimOptions {
     modeIndicator:
       source.modeIndicator === "full" || source.modeIndicator === "none" ? source.modeIndicator : undefined,
     keymapTimeout: readNumber(source.keymapTimeout),
+    completion: readCompletion(source.completion),
     cursorStyles: readCursorStyles(source.cursorStyles),
     debug: typeof source.debug === "boolean" ? source.debug : undefined,
     debugPath: typeof source.debugPath === "string" ? source.debugPath : undefined,
     keymaps: readKeymaps(source.keymaps),
+  }
+}
+
+function readCompletion(input: unknown): VimOptions["completion"] {
+  if (!input || typeof input !== "object") return undefined
+  const source = input as Record<string, unknown>
+  return {
+    enabled: typeof source.enabled === "boolean" ? source.enabled : undefined,
+    minWidth: readNumber(source.minWidth),
+    maxWidth: readNumber(source.maxWidth),
   }
 }
 

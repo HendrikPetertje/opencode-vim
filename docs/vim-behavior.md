@@ -63,6 +63,24 @@ A collapsed group is one stop. Expand it to navigate its individual tools or
 reasoning blocks. Tool items expose their displayed details; text items preserve
 their Markdown.
 
+### Search
+
+Press `/` to open the search line in the footer. Matches highlight as you type.
+
+| Input | Searches |
+| --- | --- |
+| `/term` | Only what is on screen |
+| `/!term` | Every loaded transcript item, including tool input and output |
+
+Searches use JavaScript regular expressions; invalid patterns are matched
+literally. The search ignores case unless the term has an uppercase letter. The newest match is
+selected first. `n` steps to older matches, `N` to newer ones, and both wrap.
+`Esc` clears the search, and a second `Esc` returns to the prompt. `Up` and
+`Down` in the search line recall earlier searches.
+
+`/!` can only find items the transcript has loaded. Scroll up first, with `gg`,
+to load older messages.
+
 Inside the modal, use Vim motions to move, `v` or `V` to select, and `y` to copy.
 `Esc` cancels a selection or pending motion, then closes the modal. From its normal
 mode, `s` returns directly to the prompt. The modal keeps a snapshot of the item
@@ -71,6 +89,33 @@ while you read it, even if the response is still streaming.
 Session yanks go to both the clipboard and the shared fallback, so `p`
 pastes into the prompt. Yanks briefly highlight the copied text. Your prompt text,
 cursor, and undo history are preserved.
+
+## Command line
+
+Press `:` in normal mode to open a Vim-style command line in place of the mode
+indicator.
+
+- `:name args` runs the OpenCode slash command `/name args`, such as `:models`,
+  `:exit` or `:q`. Custom commands from your `commands/` folder work too.
+- `Tab` and `Shift+Tab` cycle through completions. `Up` and `Down` recall
+  earlier commands. `Esc`, or `Backspace` on an empty line, cancels.
+- `:12` moves the cursor to line 12 of the prompt.
+
+Press `:` in visual mode to open the line with `'<,'>`. A characterwise
+selection edits exactly the selected text, and a linewise one edits whole lines.
+In normal mode, the same commands apply to the cursor line, to `%` (the whole
+prompt) or to a range such as `2,5`.
+
+| Command | Effect |
+| --- | --- |
+| `s/pat/rep/flags` | Replace with a JavaScript regex. Flags: `g` all matches per line, `i` ignore case. Use `&` or `\0` for the match, `\1`–`\9` for groups, `\n` for a newline, and any punctuation delimiter (`s#a/b#c#`). |
+| `d` | Delete, saving the text to the register and clipboard |
+| `y` | Yank to the register and clipboard |
+| `sort[!] [u] [i] [n]` | Sort lines: `!` reverse, `u` unique, `i` ignore case, `n` numeric |
+| `!cmd` | Pipe the text through a shell command and replace it with the output |
+| `send` | Submit only the selected text, keeping the rest of the prompt as a draft |
+
+All edits are a single undo step.
 
 ## Dialogs
 

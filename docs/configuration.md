@@ -32,6 +32,9 @@ All options below belong inside `options.vim`.
 | `modeIndicator` | `"full"` | Mode label in the prompt footer: `"full"` (`INSERT`, `NORMAL`, ...) or `"none"` to hide it |
 | `diffView` | `"after"` | Starting edit/patch view: `"after"`, `"before"`, or `"diff"`; added/deleted files use the available side |
 | `keymapTimeout` | `500` | Milliseconds to wait for the rest of a custom mapping |
+| `completion.enabled` | `true` | Show the `:` completion popup. When off, `Tab` still completes inline |
+| `completion.minWidth` | `24` | Minimum width in columns of the completion popup |
+| `completion.maxWidth` | `64` | Maximum width in columns of the completion popup; descriptions wrap on words |
 | `keymaps` | `{}` | Custom mappings, grouped by mode |
 | `cursorStyles` | See below | Cursor appearance for each editing mode |
 | `debug` | `false` | Enable debug logging |

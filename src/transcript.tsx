@@ -147,6 +147,18 @@ export function createTranscriptSelection(
   return {
     latest,
     move,
+    view() {
+      advance()
+      return inspect()
+    },
+    select(id: string) {
+      navigation = undefined
+      const view = inspect()
+      const range = view?.ranges.find((item) => item.id === id)
+      if (!view || !range) return false
+      choose(range, view)
+      return true
+    },
     get(id: string | undefined) {
       if (!scroll || scroll.isDestroyed) return
       return items(scroll.getChildren()).ranges.find((range) => range.id === id)

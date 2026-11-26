@@ -17,6 +17,8 @@ import { createVimClipboard } from "./clipboard"
 import { createFormMode } from "./ui/form"
 import { handleComposerKey } from "./ui/composer"
 import { createTerminalControls } from "./ui/terminal"
+import { createCommandLine } from "./cmdline/bar"
+import { createExRunner } from "./cmdline/commands"
 
 export default Plugin.define({
   id: "opencode-vim",
@@ -51,7 +53,16 @@ function VimHost(props: { context: Context }) {
   let cursorMode = ""
   let cursorInput: typeof props.context.renderer.currentFocusedEditor = null
   let originalCursorStyle: CursorStyleOptions | undefined
-  const session = createSessionMode(props.context, config, clipboard)
+  const cmdline = createCommandLine(props.context, config.completion)
+  const session = createSessionMode(props.context, config, clipboard, cmdline)
+  const ex = createExRunner({
+    context: props.context,
+    cmdline,
+    editor: editorContext,
+    vimee,
+    clipboard,
+    refresh: () => syncCursor(true),
+  })
   const terminal = createTerminalControls(
     props.context,
     config,
@@ -103,6 +114,7 @@ function VimHost(props: { context: Context }) {
           })
           if (!next) {
             pendingKeys = undefined
+            cmdline.close()
             session.close()
             vimee.suspend()
             dialogVimee.suspend()
@@ -116,6 +128,7 @@ function VimHost(props: { context: Context }) {
 
   const onKey = (event: KeyEvent) => {
     if (!enabled() || event.defaultPrevented) return
+    if (cmdline.handle(event)) return
     if (terminal.handle(event)) return
     if (form.handle(event)) return
     if (handleComposerKey(props.context, event)) return
@@ -137,6 +150,15 @@ function VimHost(props: { context: Context }) {
       if (session.enter()) {
         event.preventDefault()
         event.stopPropagation()
+        return
+      }
+    }
+    if (kind === "prompt" && (key === ":" || event.sequence === ":") && !mapped && !vimee.isPending()) {
+      const mode = state.mode()
+      if (mode === "normal" || mode === "visual" || mode === "visual-line") {
+        event.preventDefault()
+        event.stopPropagation()
+        ex.open(mode !== "normal")
         return
       }
     }
@@ -213,6 +235,12 @@ function VimHost(props: { context: Context }) {
     })
   const onPaste = (event: PasteEvent) => {
     if (event.defaultPrevented) return
+    if (enabled() && cmdline.active()) {
+      cmdline.insert(new TextDecoder().decode(event.bytes))
+      event.preventDefault()
+      event.stopPropagation()
+      return
+    }
     if (!pendingKeys) {
       form.paste(event)
       return
@@ -237,6 +265,7 @@ function VimHost(props: { context: Context }) {
     disposed = true
     pendingKeys = undefined
     removeStatus()
+    cmdline.dispose()
     session.close()
     props.context.renderer.keyInput.off("keypress", onKey)
     props.context.renderer.keyInput.off("paste", onPaste)
@@ -247,7 +276,7 @@ function VimHost(props: { context: Context }) {
     restoreCursor()
   })
 
-  return null
+  return <cmdline.Overlay />
 
   function resetMode() {
     untrack(() => {
